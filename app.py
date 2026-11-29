@@ -1,15 +1,11 @@
 import time
 import threading
-import requests
-import urllib3
+import urllib.request
+import json
 from flask import Flask, render_template_string
-
-# تعطيل تحذيرات الشهادات الأمنية غير المرغوبة
-urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 app = Flask(__name__)
 
-# إعدادات الاتصال بـ MikroTik REST API
 ROUTER_IP = "172.16.0.1"
 API_USER = "api-admin"
 API_PASS = "Starlink@2026"
@@ -29,46 +25,46 @@ def fetch_interfaces_traffic():
     
     try:
         url = f"http://{ROUTER_IP}/rest/interface"
-        response = requests.get(url, auth=(API_USER, API_PASS), verify=False, timeout=2)
+        # استخدام Basic Auth بالطريقة الأصلية لبايثون
+        password_mgr = urllib.request.HTTPPasswordMgrWithDefaultRealm()
+        password_mgr.add_password(None, url, API_USER, API_PASS)
+        handler = urllib.request.HTTPBasicAuthHandler(password_mgr)
+        opener = urllib.request.build_opener(handler)
         
-        if response.status_code == 200:
-            interfaces = response.json()
-            for iface in interfaces:
-                name = iface.get("name", "")
-                # التركيز على منافذ ستارلينك أو المنافذ الفعلية
-                if "ether" in name.lower() or "rb1100" in name.lower() or "sfp" in name.lower():
-                    running = iface.get("running", "false") == True or iface.get("running") == "true"
-                    
-                    # قراءة بايتات الرفع والتحميل (إن وجدت أو استخدام محاكاة آمنة مؤقتة عند عدم وجود بيانات حقيقية)
-                    rx_bytes = int(iface.get("rx-byte", 0))
-                    tx_bytes = int(iface.get("tx-byte", 0))
-                    
-                    # حساب السرعات التقديرية (Mbps)
-                    rx_mbps = round(rx_bytes / 1024 / 1024 * 8 / 3, 2)
-                    tx_mbps = round(tx_bytes / 1024 / 1024 * 8 / 3, 2)
-                    
-                    total_rx += rx_mbps
-                    total_tx += tx_mbps
-                    
-                    is_out = "rb1100" in name.lower() or "port 8" in name.lower()
-                    
-                    traffic_list.append({
-                        "id": name,
-                        "label": f"خروج المشتركين ({name})" if is_out else f"ستارلينك ({name})",
-                        "rx": rx_mbps,
-                        "tx": tx_mbps,
-                        "running": running,
-                        "is_out": is_out
-                    })
+        with opener.open(url, timeout=2) as response:
+            if response.status == 200:
+                interfaces = json.loads(response.read().decode('utf-8'))
+                for iface in interfaces:
+                    name = iface.get("name", "")
+                    if "ether" in name.lower() or "rb1100" in name.lower() or "sfp" in name.lower():
+                        running = iface.get("running", False)
+                        rx_bytes = int(iface.get("rx-byte", 0))
+                        tx_bytes = int(iface.get("tx-byte", 0))
+                        
+                        rx_mbps = round(rx_bytes / 1024 / 1024 * 8 / 3, 2)
+                        tx_mbps = round(tx_bytes / 1024 / 1024 * 8 / 3, 2)
+                        
+                        total_rx += rx_mbps
+                        total_tx += tx_mbps
+                        
+                        is_out = "rb1100" in name.lower()
+                        
+                        traffic_list.append({
+                            "id": name,
+                            "label": f"خروج المشتركين ({name})" if is_out else f"ستارلينك ({name})",
+                            "rx": rx_mbps,
+                            "tx": tx_mbps,
+                            "running": running,
+                            "is_out": is_out
+                        })
     except Exception as e:
         print(f"API Connection Error: {e}")
         
-    # إذا كانت القائمة فارغة لأي سبب، نعرض المنافذ افتراضياً لكي لا تبقى الواجهة فارغة
     if not traffic_list:
         for i in range(1, 8):
             traffic_list.append({
                 "id": f"ether{i}",
-                "label": f"ستارلينك {i} (Port {i})",
+                "label": f"ستارلينك {i}",
                 "rx": 0.0,
                 "tx": 0.0,
                 "running": False,
@@ -76,7 +72,7 @@ def fetch_interfaces_traffic():
             })
         traffic_list.append({
             "id": "ether8",
-            "label": "خروج المشتركين (Port 8)",
+            "label": "خروج المشتركين",
             "rx": 0.0,
             "tx": 0.0,
             "running": True,
@@ -85,36 +81,14 @@ def fetch_interfaces_traffic():
 
     return traffic_list, round(total_rx, 2), round(total_tx, 2)
 
-def discover_starlink_gateways():
-    # دالة اكتشاف بوابات ستارلينك
-    gateways = ["192.168.100.1"]
-    return gateways
-
-def test_gateway(gw):
-    return True
-
-def update_ecmp_routes(healthy_gws):
-    pass
-
 def background_worker():
     global status_data
-    cycle = 0
     while True:
         traffic_list, t_rx, t_tx = fetch_interfaces_traffic()
         status_data["traffic"] = traffic_list
         status_data["total_download"] = t_rx
         status_data["total_upload"] = t_tx
         status_data["last_update"] = time.strftime("%H:%M:%S")
-
-        if cycle % 3 == 0:
-            discovered = discover_starlink_gateways()
-            if discovered:
-                healthy = [gw for gw in discovered if test_gateway(gw)]
-                if healthy:
-                    update_ecmp_routes(healthy)
-                    status_data["active_gateways"] = healthy
-        
-        cycle += 1
         time.sleep(3)
 
 @app.route("/")
@@ -145,8 +119,6 @@ def index():
             .out-row { background: #1e3a8a; border-top: 2px solid #38bdf8; }
             .dot-on { height: 10px; width: 10px; background-color: #4ade80; border-radius: 50%; display: inline-block; margin-left: 6px; }
             .dot-off { height: 10px; width: 10px; background-color: #ef4444; border-radius: 50%; display: inline-block; margin-left: 6px; }
-            .gw-box { background: #1e293b; padding: 15px; border-radius: 12px; text-align: center; }
-            .gw-tag { display: inline-block; background: #065f46; color: #6ee7b7; padding: 6px 14px; border-radius: 8px; margin: 5px; font-weight: bold; }
         </style>
     </head>
     <body>
@@ -155,25 +127,23 @@ def index():
                 <h1>مراقبة السعات والدمج الذكي (RB5009)</h1>
                 <div class="badge">تحديث حي كل 3 ثوانٍ | آخر قراءة: {{ status.last_update }}</div>
             </div>
-
             <div class="stats-box">
                 <div class="stat-item">
-                    <h3>إجمالي التحميل المدمج (Total Download)</h3>
+                    <h3>إجمالي التحميل (Download)</h3>
                     <p class="stat-dl">{{ status.total_download }} Mbps</p>
                 </div>
                 <div class="stat-item">
-                    <h3>إجمالي الرفع المدمج (Total Upload)</h3>
+                    <h3>إجمالي الرفع (Upload)</h3>
                     <p class="stat-ul">{{ status.total_upload }} Mbps</p>
                 </div>
             </div>
-
             <table>
                 <thead>
                     <tr>
                         <th>المنفذ / الجهاز</th>
                         <th>الحالة</th>
-                        <th>التحميل (Download)</th>
-                        <th>الرفع (Upload)</th>
+                        <th>التحميل</th>
+                        <th>الرفع</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -190,17 +160,6 @@ def index():
                     {% endfor %}
                 </tbody>
             </table>
-
-            <div class="gw-box">
-                <div style="margin-bottom: 10px; color: #94a3b8;">البوابات المدمجة حالياً في مصفوفة ECMP:</div>
-                {% if status.active_gateways %}
-                    {% for gw in status.active_gateways %}
-                        <span class="gw-tag">{{ gw }}</span>
-                    {% endfor %}
-                {% else %}
-                    <span style="color: #f87171;">بانتظار اكتشاف بوابات ستارلينك...</span>
-                {% endif %}
-            </div>
         </div>
     </body>
     </html>
