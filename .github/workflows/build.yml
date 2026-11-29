@@ -1,0 +1,30 @@
+name: Build MikroTik ARM64 Container
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and export TAR for ARM64
+        run: |
+          docker buildx build --platform linux/arm64 -t starlink-balancer:latest --load .
+          docker save starlink-balancer:latest -o starlink-balancer.tar
+
+      - name: Upload TAR Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: starlink-balancer-container
+          path: starlink-balancer.tar
