@@ -25,7 +25,6 @@ def fetch_interfaces_traffic():
     
     try:
         url = f"http://{ROUTER_IP}/rest/interface"
-        # استخدام Basic Auth بالطريقة الأصلية لبايثون
         password_mgr = urllib.request.HTTPPasswordMgrWithDefaultRealm()
         password_mgr.add_password(None, url, API_USER, API_PASS)
         handler = urllib.request.HTTPBasicAuthHandler(password_mgr)
@@ -36,47 +35,42 @@ def fetch_interfaces_traffic():
                 interfaces = json.loads(response.read().decode('utf-8'))
                 for iface in interfaces:
                     name = iface.get("name", "")
-                    if "ether" in name.lower() or "rb1100" in name.lower() or "sfp" in name.lower():
-                        running = iface.get("running", False)
-                        rx_bytes = int(iface.get("rx-byte", 0))
-                        tx_bytes = int(iface.get("tx-byte", 0))
+                    # استثناء الجسر وواجهة الحاوية لعرض المنافذ الحقيقية فقط
+                    if name.lower() in ["bridge", "veth-balancer", "lo"]:
+                        continue
                         
-                        rx_mbps = round(rx_bytes / 1024 / 1024 * 8 / 3, 2)
-                        tx_mbps = round(tx_bytes / 1024 / 1024 * 8 / 3, 2)
-                        
-                        total_rx += rx_mbps
-                        total_tx += tx_mbps
-                        
-                        is_out = "rb1100" in name.lower()
-                        
-                        traffic_list.append({
-                            "id": name,
-                            "label": f"خروج المشتركين ({name})" if is_out else f"ستارلينك ({name})",
-                            "rx": rx_mbps,
-                            "tx": tx_mbps,
-                            "running": running,
-                            "is_out": is_out
-                        })
+                    running = iface.get("running", False)
+                    rx_bytes = int(iface.get("rx-byte", 0))
+                    tx_bytes = int(iface.get("tx-byte", 0))
+                    
+                    rx_mbps = round(rx_bytes / 1024 / 1024 * 8 / 3, 2)
+                    tx_mbps = round(tx_bytes / 1024 / 1024 * 8 / 3, 2)
+                    
+                    total_rx += rx_mbps
+                    total_tx += tx_mbps
+                    
+                    # تمييز منفذ خروج المشتركين إذا كان يحتوي على اسم bridge أو master
+                    is_out = "bridge" in name.lower() or "ether8" in name.lower()
+                    
+                    traffic_list.append({
+                        "id": name,
+                        "label": f"منفذ الخروج ({name})" if is_out else f"منفذ الإنترنت ({name})",
+                        "rx": rx_mbps,
+                        "tx": tx_mbps,
+                        "running": running,
+                        "is_out": is_out
+                    })
     except Exception as e:
         print(f"API Connection Error: {e}")
         
     if not traffic_list:
-        for i in range(1, 8):
-            traffic_list.append({
-                "id": f"ether{i}",
-                "label": f"ستارلينك {i}",
-                "rx": 0.0,
-                "tx": 0.0,
-                "running": False,
-                "is_out": False
-            })
         traffic_list.append({
-            "id": "ether8",
-            "label": "خروج المشتركين",
+            "id": "ether1",
+            "label": "لا توجد منافذ مسترجعة",
             "rx": 0.0,
             "tx": 0.0,
-            "running": True,
-            "is_out": True
+            "running": False,
+            "is_out": False
         })
 
     return traffic_list, round(total_rx, 2), round(total_tx, 2)
