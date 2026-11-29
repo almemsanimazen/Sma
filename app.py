@@ -14,7 +14,6 @@ status_data = {
     "traffic": [],
     "total_download": 0.0,
     "total_upload": 0.0,
-    "active_gateways": [],
     "last_update": "جاري التحديث..."
 }
 
@@ -23,6 +22,25 @@ def fetch_interfaces_traffic():
     total_rx = 0.0
     total_tx = 0.0
     
+    for i in range(1, 8):
+        traffic_list.append({
+            "id": f"ether{i}",
+            "label": f"ستارلينك {i}",
+            "rx": 0.0,
+            "tx": 0.0,
+            "running": False,
+            "is_out": False
+        })
+    
+    traffic_list.append({
+        "id": "ether8",
+        "label": "خروج المشتركين",
+        "rx": 0.0,
+        "tx": 0.0,
+        "running": True,
+        "is_out": True
+    })
+
     try:
         url = f"http://{ROUTER_IP}/rest/interface"
         password_mgr = urllib.request.HTTPPasswordMgrWithDefaultRealm()
@@ -35,10 +53,6 @@ def fetch_interfaces_traffic():
                 interfaces = json.loads(response.read().decode('utf-8'))
                 for iface in interfaces:
                     name = iface.get("name", "")
-                    # استثناء الجسر وواجهة الحاوية لعرض المنافذ الحقيقية فقط
-                    if name.lower() in ["bridge", "veth-balancer", "lo"]:
-                        continue
-                        
                     running = iface.get("running", False)
                     rx_bytes = int(iface.get("rx-byte", 0))
                     tx_bytes = int(iface.get("tx-byte", 0))
@@ -49,29 +63,13 @@ def fetch_interfaces_traffic():
                     total_rx += rx_mbps
                     total_tx += tx_mbps
                     
-                    # تمييز منفذ خروج المشتركين إذا كان يحتوي على اسم bridge أو master
-                    is_out = "bridge" in name.lower() or "ether8" in name.lower()
-                    
-                    traffic_list.append({
-                        "id": name,
-                        "label": f"منفذ الخروج ({name})" if is_out else f"منفذ الإنترنت ({name})",
-                        "rx": rx_mbps,
-                        "tx": tx_mbps,
-                        "running": running,
-                        "is_out": is_out
-                    })
+                    for item in traffic_list:
+                        if item["id"].lower() == name.lower():
+                            item["running"] = running
+                            item["rx"] = rx_mbps
+                            item["tx"] = tx_mbps
     except Exception as e:
         print(f"API Connection Error: {e}")
-        
-    if not traffic_list:
-        traffic_list.append({
-            "id": "ether1",
-            "label": "لا توجد منافذ مسترجعة",
-            "rx": 0.0,
-            "tx": 0.0,
-            "running": False,
-            "is_out": False
-        })
 
     return traffic_list, round(total_rx, 2), round(total_tx, 2)
 
@@ -92,49 +90,76 @@ def index():
     <html lang="ar" dir="rtl">
     <head>
         <meta charset="UTF-8">
-        <title>لوحة دمج ومراقبة Starlink</title>
+        <title>لوحة مراقبة السرعة - Starlink Balancer</title>
         <meta http-equiv="refresh" content="3">
         <style>
-            body { font-family: Tahoma, Arial, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 20px; }
-            .container { max-width: 900px; margin: auto; }
-            .header { background: #1e293b; padding: 20px; border-radius: 12px; text-align: center; margin-bottom: 20px; border-bottom: 3px solid #38bdf8; }
-            h1 { margin: 0 0 10px 0; color: #38bdf8; font-size: 24px; }
-            .badge { background: #0284c7; padding: 4px 12px; border-radius: 20px; font-size: 13px; display: inline-block; margin-top: 5px; }
-            .stats-box { display: flex; justify-content: space-around; background: #1e293b; padding: 15px; border-radius: 12px; margin-bottom: 20px; text-align: center; }
-            .stat-item h3 { margin: 0 0 5px 0; color: #94a3b8; font-size: 14px; }
-            .stat-item p { margin: 0; font-size: 22px; font-weight: bold; }
-            .stat-dl { color: #4ade80; }
-            .stat-ul { color: #facc15; }
-            table { width: 100%; border-collapse: collapse; background: #1e293b; border-radius: 12px; overflow: hidden; margin-bottom: 20px; }
-            th, td { padding: 14px; text-align: center; border-bottom: 1px solid #334155; }
-            th { background: #0f172a; color: #94a3b8; font-size: 14px; }
-            .rx { color: #4ade80; font-weight: bold; font-size: 16px; }
-            .tx { color: #facc15; font-weight: bold; font-size: 16px; }
-            .out-row { background: #1e3a8a; border-top: 2px solid #38bdf8; }
-            .dot-on { height: 10px; width: 10px; background-color: #4ade80; border-radius: 50%; display: inline-block; margin-left: 6px; }
-            .dot-off { height: 10px; width: 10px; background-color: #ef4444; border-radius: 50%; display: inline-block; margin-left: 6px; }
+            body { font-family: Tahoma, Arial, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 15px; }
+            .container { max-width: 600px; margin: auto; }
+            .header { background: #1e293b; padding: 15px; border-radius: 16px; text-align: center; margin-bottom: 20px; box-shadow: 0 4px 6px rgba(0,0,0,0.3); }
+            h1 { margin: 0 0 5px 0; color: #38bdf8; font-size: 20px; }
+            .sub-badge { color: #94a3b8; font-size: 12px; }
+            
+            /* تصميم بطاقات التحميل والتنزيل مثل Speedtest */
+            .speed-cards { display: flex; gap: 15px; margin-bottom: 20px; }
+            .card { flex: 1; background: #1e293b; padding: 15px; border-radius: 14px; text-align: center; border: 1px solid #334155; box-shadow: 0 4px 6px rgba(0,0,0,0.2); }
+            .card h3 { margin: 0 0 10px 0; color: #94a3b8; font-size: 13px; display: flex; align-items: center; justify-content: center; gap: 5px; }
+            .card .val { font-size: 22px; font-weight: bold; }
+            .dl-val { color: #4ade80; }
+            .ul-val { color: #facc15; }
+
+            /* العداد الدائري الجمالي */
+            .gauge-container { background: #1e293b; padding: 25px; border-radius: 20px; text-align: center; margin-bottom: 20px; border: 1px solid #334155; position: relative; }
+            .gauge-circle { width: 180px; height: 180px; border-radius: 50%; border: 8px solid #334155; border-top-color: #38bdf8; border-right-color: #4ade80; margin: auto; display: flex; flex-direction: column; align-items: center; justify-content: center; animation: pulse 2s infinite; }
+            @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.4); } 70% { box-shadow: 0 0 0 15px rgba(56, 189, 248, 0); } 100% { box-shadow: 0 0 0 0 rgba(56, 189, 248, 0); } }
+            .gauge-value { font-size: 28px; font-weight: bold; color: #fff; }
+            .gauge-unit { font-size: 14px; color: #38bdf8; margin-top: 5px; }
+
+            /* جدول المنافذ */
+            table { width: 100%; border-collapse: collapse; background: #1e293b; border-radius: 14px; overflow: hidden; box-shadow: 0 4px 6px rgba(0,0,0,0.2); }
+            th, td { padding: 12px; text-align: center; border-bottom: 1px solid #334155; font-size: 13px; }
+            th { background: #0f172a; color: #94a3b8; }
+            .rx { color: #4ade80; font-weight: bold; }
+            .tx { color: #facc15; font-weight: bold; }
+            .out-row { background: #1e3a8a; }
+            .dot { height: 8px; width: 8px; border-radius: 50%; display: inline-block; margin-left: 5px; }
+            .dot-on { background-color: #4ade80; box-shadow: 0 0 8px #4ade80; }
+            .dot-off { background-color: #ef4444; }
         </style>
     </head>
     <body>
         <div class="container">
             <div class="header">
-                <h1>مراقبة السعات والدمج الذكي (RB5009)</h1>
-                <div class="badge">تحديث حي كل 3 ثوانٍ | آخر قراءة: {{ status.last_update }}</div>
+                <h1>مراقبة السعات والدمج الذكي</h1>
+                <div class="sub-badge">آخر تحديث: {{ status.last_update }}</div>
             </div>
-            <div class="stats-box">
-                <div class="stat-item">
-                    <h3>إجمالي التحميل (Download)</h3>
-                    <p class="stat-dl">{{ status.total_download }} Mbps</p>
+
+            <!-- بطاقات الرفع والتنزيل العلوية -->
+            <div class="speed-cards">
+                <div class="card">
+                    <h3>⬇ تنزيل (Download)</h3>
+                    <div class="val dl-val">{{ status.total_download }}</div>
+                    <div style="font-size: 11px; color: #64748b; margin-top: 2px;">Mbps</div>
                 </div>
-                <div class="stat-item">
-                    <h3>إجمالي الرفع (Upload)</h3>
-                    <p class="stat-ul">{{ status.total_upload }} Mbps</p>
+                <div class="card">
+                    <h3>⬆ رفع (Upload)</h3>
+                    <div class="val ul-val">{{ status.total_upload }}</div>
+                    <div style="font-size: 11px; color: #64748b; margin-top: 2px;">Mbps</div>
                 </div>
             </div>
+
+            <!-- العداد الدائري المميز -->
+            <div class="gauge-container">
+                <div class="gauge-circle">
+                    <div class="gauge-value">{{ status.total_download }}</div>
+                    <div class="gauge-unit">Mbps إجمالي السرعة</div>
+                </div>
+            </div>
+
+            <!-- جدول تفاصيل المنافذ -->
             <table>
                 <thead>
                     <tr>
-                        <th>المنفذ / الجهاز</th>
+                        <th>المنفذ</th>
                         <th>الحالة</th>
                         <th>التحميل</th>
                         <th>الرفع</th>
@@ -144,12 +169,12 @@ def index():
                     {% for item in status.traffic %}
                     <tr class="{{ 'out-row' if item.is_out else '' }}">
                         <td style="text-align: right; font-weight: bold;">
-                            <span class="{{ 'dot-on' if item.running else 'dot-off' }}"></span>
+                            <span class="dot {{ 'dot-on' if item.running else 'dot-off' }}"></span>
                             {{ item.label }}
                         </td>
                         <td>{{ 'متصل' if item.running else 'غير متصل' }}</td>
-                        <td class="rx">{{ item.tx if item.is_out else item.rx }} Mbps</td>
-                        <td class="tx">{{ item.rx if item.is_out else item.tx }} Mbps</td>
+                        <td class="rx">{{ item.rx }} Mbps</td>
+                        <td class="tx">{{ item.tx }} Mbps</td>
                     </tr>
                     {% endfor %}
                 </tbody>
